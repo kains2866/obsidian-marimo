@@ -8,7 +8,7 @@
 | ID | marimo-native |
 | Author | Kains |
 | Repository | kains2866/obsidian-marimo |
-| Version | 0.1.1 |
+| Version | 0.1.2 |
 | Minimum app version | 1.13.0 |
 | Desktop only | true |
 | License | MIT |

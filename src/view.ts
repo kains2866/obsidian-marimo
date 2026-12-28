@@ -827,7 +827,8 @@ export class MarimoView extends EditableFileView {
   }
   private wake(id:string):void {
     const cached=this.suspended.get(id);if(!cached)return;
-    this.suspended.delete(id);cached.host.style.minHeight='';
+    this.suspended.delete(id);
+    cached.host.setCssStyles({minHeight:''});
     const view=new EditorView({parent:cached.host,state:cached.state});
     if(!this.backend)view.dispatch({effects:cached.editable.reconfigure([EditorState.readOnly.of(true),EditorView.editable.of(false)])});
     this.editors.set(id,{view,editable:cached.editable});

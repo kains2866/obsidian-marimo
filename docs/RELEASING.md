@@ -1,6 +1,6 @@
 # 发行流程
 
-当前版本为 `0.1.1`。插件已收录在 Obsidian 社区目录，发布后还需核对客户端更新状态。
+当前版本为 `0.1.2`。插件已收录在 Obsidian 社区目录，发布后还需核对客户端更新状态。
 
 ## 版本与预检
 
@@ -15,7 +15,7 @@ npm test
 npm run typecheck
 python -m unittest discover -s tests -p 'test_*.py'
 npm run build
-npm run check:release -- --artifacts --tag 0.1.1
+npm run check:release -- --artifacts --tag 0.1.2
 ```
 
 以上命令末尾版本需替换为实际发行版本。自动检查覆盖版本一致性、英文首页、标题、许可、版本映射、发行说明、产物与源码清单／样式一致，以及遗漏的运行时 npm 依赖；不替代人工宿主验证或官方审核。
@@ -24,7 +24,7 @@ npm run check:release -- --artifacts --tag 0.1.1
 
 ## GitHub Release
 
-获得发布授权后，提交并推送源码，再推送与 manifest **完全一致**的 tag，例如 `0.1.1`，不加 `v`。标签工作流会重新安装、测试、构建、预检，并创建 **draft Release**；人工检查后再发布。
+获得发布授权后，提交并推送源码，再推送与 manifest **完全一致**的 tag，例如 `0.1.2`，不加 `v`。标签工作流会重新安装、测试、构建、预检，并创建 **draft Release**；人工检查后再发布。
 
 工作流的发行附件严格为：
 

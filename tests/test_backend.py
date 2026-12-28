@@ -28,6 +28,20 @@ if __name__ == "__main__":
 
 
 class NativeBackendTest(unittest.IsolatedAsyncioTestCase):
+    async def test_inspection_is_bounded_and_leaves_no_cell(self):
+        await self.session.start()
+        original = list(self.session.cells)
+        await self.session.run([{**original[0], 'code': 'x = 2\nrows = [{"day": i} for i in range(300)]'}])
+        result = await self.session.inspect_value('rows')
+        self.assertEqual(len(result['data']), 100)
+        self.assertEqual(result['data'][5]['day'], 5)
+        info = await self.session.inspect_value('sum', True)
+        self.assertIn('iterable', info['signature'])
+        self.assertEqual(self.session.cells, original)
+        with self.assertRaises(ValueError):
+            await self.session.inspect_value('sum([1])')
+        self.assertEqual(self.path.read_text(), FIXTURE)
+
     async def asyncSetUp(self):
         self.assertTrue((ROOT / "python/backend.py").exists(), "Native backend adapter is not implemented")
         spec = importlib.util.spec_from_file_location("native_backend", ROOT / "python/backend.py")

@@ -7,7 +7,7 @@ export interface Cell {
 export type BackendMessage =
   | {type: 'ready'; cells: Cell[]}
   | {type: 'event'; data: Record<string, unknown>}
-  | {type: 'result'; id: string; error?: string; cellId?: string; codes?: Record<string, string>; options?: CompletionOption[]; prefixLength?: number; opened?: boolean}
+  | {type: 'result'; id: string; error?: string; cellId?: string; codes?: Record<string, string>; options?: CompletionOption[]; prefixLength?: number; opened?: boolean;returnValue?:unknown}
   | {type: 'error'; error: string};
 
 /** One language-server suggestion; `info` is already flattened to text. */

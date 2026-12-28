@@ -13,9 +13,14 @@ import type {Cell} from './protocol';
 import {WriterLocks,type WriterLease} from './writer-lock';
 import {defaultPythonPath} from './python-path';
 import {autoConnectEnabled} from './execution-preferences';
+import {registerEmbeds} from './live-embed';
+import {Library} from './library';
+import {Sessions} from './sessions';
 
 interface Settings {pythonPath: string;associatePython:boolean;renderMarkdown:boolean;autoConnect:boolean;aiBaseUrl:string;aiApiKey:string;aiModel:string;aiInline:boolean;openDockViews:string[]}
 export default class MarimoPlugin extends Plugin {
+  library!:Library;
+  sessions=new Sessions(this);
   settings: Settings = {pythonPath:'',associatePython:true,renderMarkdown:true,autoConnect:false,aiBaseUrl:'',aiApiKey:'',aiModel:'',aiInline:true,openDockViews:['marimo-native-outline']};
   private associationStatus='';
   recovery!:RecoveryStore;
@@ -27,6 +32,39 @@ export default class MarimoPlugin extends Plugin {
     this.settings={pythonPath:normalizePython(savedSettings?.pythonPath,existsSync(fallback)?fallback:'python3'),associatePython:savedSettings?.associatePython!==false,renderMarkdown:savedSettings?.renderMarkdown!==false,autoConnect:autoConnectEnabled(savedSettings?.autoConnect),aiBaseUrl:String(savedSettings?.aiBaseUrl??''),aiApiKey:String(savedSettings?.aiApiKey??''),aiModel:String(savedSettings?.aiModel??''),aiInline:savedSettings?.aiInline!==false,openDockViews:Array.isArray(savedSettings?.openDockViews)?savedSettings.openDockViews.map(String):['marimo-native-outline']};
     this.recovery=new RecoveryStore(join(homedir(),'.local','state','obsidian-marimo','drafts',createHash('sha256').update(this.absoluteRoot()).digest('hex')));
     this.registerView(VIEW_TYPE,leaf=>new MarimoView(leaf,this));
+    this.library=new Library(join(homedir(),'.local','state','obsidian-marimo','library',createHash('sha256').update(this.absoluteRoot()).digest('hex')));
+    const registerFile=(file:TFile)=>{
+      if(file.extension==='py')this.library.created(file.path);
+    };
+    this.app.vault.getFiles().forEach(registerFile);
+    this.registerEvent(this.app.vault.on('create',file=>{if(file instanceof TFile)registerFile(file);}));
+    this.registerEvent(this.app.vault.on('rename',(file,old)=>{
+      this.sessions.removed(old);
+      if(old.endsWith('.py')&&file instanceof TFile&&file.extension==='py')this.library.rename(old,file.path);
+      else if(file instanceof TFile)registerFile(file);
+    }));
+    this.registerEvent(this.app.vault.on('delete',file=>this.sessions.removed(file.path)));
+    registerEmbeds(this);
+    for(const [key,label] of [
+      ['versions',this.t('检查点与版本比较','Checkpoints and comparison')],['links',this.t('单元格命名与引用','Cell names and references')],
+      ['batch',this.t('批量编辑单元格','Batch cell actions')],['environment',this.t('Python 环境与依赖','Python environments and dependencies')],
+      ['graph',this.t('交互依赖图','Interactive dependency graph')],['data',this.t('浏览变量与数据表','Browse variables and tables')],['ai',this.t('AI 关联笔记','AI with a linked note')],
+    ] as const)this.addCommand({id:'tools-'+key,name:label,checkCallback:checking=>{
+      const view=this.app.workspace.getActiveViewOfType(MarimoView);if(!view)return false;
+      if(!checking)view.tools(key);return true;
+    }});
+    for(const [id,name] of [
+      ['companion',this.t('打开配套笔记','Open companion note')],
+      ['backlinks',this.t('查看 Notebook 反向链接','Show notebook backlinks')],
+      ['copy-reference',this.t('复制单元格交互引用','Copy interactive cell reference')],
+    ] as const)this.addCommand({id,name,checkCallback:checking=>
+      this.app.workspace.getActiveViewOfType(MarimoView)?.knowledgeAction(id,checking)??false});
+    for(const step of [-1,1] as const)this.addCommand({
+      id:step===1?'next-cell':'previous-cell',
+      name:step===1?this.t('下一个单元格','Next cell'):this.t('上一个单元格','Previous cell'),
+      hotkeys:[{modifiers:['Mod','Alt'],key:step===1?'ArrowDown':'ArrowUp'}],
+      checkCallback:checking=>this.app.workspace.getActiveViewOfType(MarimoView)?.navigateCell(step,checking)??false,
+    });
     // marimo's outline lives in Obsidian's right dock, next to the core
     // Outline view, and follows the active notebook automatically.
     this.registerView(VIEW_TYPE_OUTLINE,leaf=>new MarimoOutlineView(leaf,this));
@@ -157,7 +195,7 @@ export default class MarimoPlugin extends Plugin {
   }
   async openFile(file:TFile): Promise<void> {
     const existing=this.app.workspace.getLeavesOfType(VIEW_TYPE).find(leaf=>!leaf.isDeferred&&leaf.view instanceof MarimoView&&!leaf.view.isClosed()&&leaf.view.getState().filename===file.path);
-    if(existing){await this.app.workspace.revealLeaf(existing);return;}
+    if(existing){await this.app.workspace.revealLeaf(existing);this.app.workspace.setActiveLeaf(existing,{focus:true});return;}
     let anotherWriter=false;this.app.workspace.iterateAllLeaves(leaf=>{if((leaf.view as unknown as {file?:TFile}).file?.path===file.path)anotherWriter=true;});
     if(anotherWriter)throw new Error(this.t('请先关闭此文件的其他编辑视图。','Close other editors of this file first.'));
     const leaf=this.app.workspace.getLeaf('tab');
@@ -196,5 +234,5 @@ export default class MarimoPlugin extends Plugin {
   }
   release(lease:WriterLease|null):void {this.writers.release(lease);}
   saveRecovery(filename:string,cells:Cell[],baseCodes:string[]):string {return this.recovery.write(filename,cells,baseCodes);}
-  onunload(): void {for(const view of this.writers.owners())void view.onClose();}
+  onunload(): void {this.sessions.close();for(const view of this.writers.owners())void view.onClose();}
 }

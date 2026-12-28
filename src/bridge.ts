@@ -4,9 +4,10 @@ import {stopOwnedProcess} from './process-lifecycle';
 import {decodeMessage, type BackendMessage, type Cell, type RequestResult} from './protocol';
 import backendSource from '../python/backend.py';
 
-export type RequestMethod = 'run' | 'save' | 'create' | 'delete' | 'interrupt' | 'stdin' | 'ui' | 'config' | 'format' | 'complete' | 'open' | 'function';
+export type RequestMethod = 'run' | 'save' | 'create' | 'delete' | 'interrupt' | 'stdin' | 'ui' | 'config' | 'format' | 'complete' | 'open' | 'function' | 'inspect';
 
 export interface RequestPayload {
+  name?:string;help?:boolean;
   cells?: Cell[];
   /** Cell to remove, configure or complete inside. */
   cellId?: string;
@@ -71,7 +72,7 @@ export class Backend {
           if (frame.type === 'error') fail(new Error(frame.error));
           if (frame.type === 'result') {
             const pending = this.pending.get(frame.id);
-            if (pending) {clearTimeout(pending.timer); this.pending.delete(frame.id); frame.error ? pending.reject(new Error(frame.error)) : pending.resolve({cellId: frame.cellId, codes: frame.codes, options: frame.options, prefixLength: frame.prefixLength, opened: frame.opened});}
+            if (pending) {clearTimeout(pending.timer); this.pending.delete(frame.id); frame.error ? pending.reject(new Error(frame.error)) : pending.resolve({cellId: frame.cellId, codes: frame.codes, options: frame.options, prefixLength: frame.prefixLength, opened: frame.opened,returnValue:frame.returnValue});}
           }
           this.onMessage(frame);
         } catch (error) {
@@ -89,6 +90,7 @@ export class Backend {
     const long = method === 'run' || method === 'save' || method === 'delete' || method === 'ui' || method === 'config' || method === 'function';
     const frame: Record<string, unknown> = {id, method};
     if (method === 'run' || method === 'save') frame.cells = payload.cells ?? [];
+    else if(method==='inspect'){frame.name=payload.name;frame.help=payload.help;}
     else if (method === 'create') frame.code = payload.code ?? '';
     else if (method === 'delete') frame.cellId = payload.cellId ?? '';
     else if (method === 'stdin') frame.value = payload.value ?? '';

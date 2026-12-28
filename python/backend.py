@@ -6,6 +6,7 @@ import hashlib
 from html.parser import HTMLParser
 import importlib.metadata
 import json
+import keyword
 import os
 import secrets
 import signal
@@ -430,6 +431,62 @@ class NativeSession:
                 raise RuntimeError("Formatter returned invalid Python") from error
         return formatted
 
+    async def inspect_value(self, name, help_only=False):
+        """Use a private, short-lived cell in the trusted kernel. Never save it."""
+        if not isinstance(name, str) or not all(
+            part.isidentifier() and not keyword.iskeyword(part) and not part.startswith('_')
+            for part in name.split('.')
+        ):
+            raise ValueError('Expected a variable or dotted name')
+        code = 'import json as _json\nimport inspect as _inspect\n_value = ' + name + '\n'
+        if help_only:
+            code += '''try:
+    _sig = str(_inspect.signature(_value))
+except (ValueError, TypeError):
+    _sig = ''
+_answer = dict(signature=_sig, doc=(_inspect.getdoc(_value) or '')[:5000], type=type(_value).__name__)
+'''
+        else:
+            code += '''import itertools as _it
+def _trim(_v, _depth=0):
+    if _depth >= 3:
+        return repr(_v)[:200]
+    if isinstance(_v, dict):
+        return {str(_k)[:100]:_trim(_item,_depth+1) for _k,_item in _it.islice(_v.items(),50)}
+    if isinstance(_v, (list,tuple,set)):
+        return [_trim(_item,_depth+1) for _item in _it.islice(_v,100 if not _depth else 20)]
+    if isinstance(_v,(int,bool)) or _v is None:
+        return _v
+    return str(_v)[:500]
+_data = _value
+if hasattr(_value,'head') and hasattr(_value,'to_dicts'):
+    _data = _value.head(100).to_dicts()
+elif hasattr(_value,'head') and hasattr(_value,'columns') and hasattr(_value,'to_dict'):
+    _data = _value.head(100).to_dict(orient='records')
+elif hasattr(_value,'tolist') and hasattr(_value,'shape'):
+    _data = _value.flatten()[:100].tolist()
+_answer = dict(data=_trim(_data),type=type(_value).__name__)
+'''
+        code += "_out = _json.dumps(_answer,ensure_ascii=False)\nprint('MARIMO_RESULT='+(_out if len(_out)<1000000 else _json.dumps(dict(data=_out[:20000]))))"
+        cell_id = self.create(code)
+        try:
+            events = await self.run([{'id': cell_id, 'code': code}])
+            chunks = []
+            for event in events:
+                if event.get('cell_id') != cell_id:
+                    continue
+                console = event.get('console') or []
+                for entry in console if isinstance(console, list) else [console]:
+                    if entry.get('channel') == 'stdout':
+                        chunks.append(entry.get('data', ''))
+            text = ''.join(chunks).partition('MARIMO_RESULT=')[2]
+            if not text:
+                raise RuntimeError('No preview available for this variable')
+            return json.loads(text)
+        finally:
+            if not self.closed:
+                await self.delete(cell_id)
+
     async def complete(self, cell_id, document, timeout=6.0):
         """Ask the kernel's language server for completions at the cursor.
 
@@ -589,6 +646,10 @@ async def serve(filename):
                 codes = await session.format_cells(request.get("codes") or {}, request.get("lineLength", 88))
                 emit({"type": "result", "id": request_id, "codes": codes})
                 return
+            elif method == 'inspect':
+                answer = await session.inspect_value(request.get('name'), request.get('help') is True)
+                emit({'type':'result', 'id':request_id, 'returnValue':answer})
+                return
             elif method == "complete":
                 answer = await session.complete(request.get("cellId"), request.get("document", ""))
                 emit({"type": "result", "id": request_id, "prefixLength": answer["prefixLength"], "options": answer["options"]})
@@ -625,7 +686,7 @@ async def serve(filename):
                 request = json.loads(line)
                 request_id = str(request["id"])
                 method = request["method"]
-                if method in ("run", "save", "delete", "ui", "config", "format", "complete", "function"):
+                if method in ("run", "save", "delete", "ui", "config", "format", "complete", "function", "inspect"):
                     running = asyncio.create_task(handle_run(request, request_id))
                     pending.add(running)
                     running.add_done_callback(pending.discard)

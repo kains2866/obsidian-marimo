@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {renderPlotly, renderVega} from '../src/chart-embed.ts';
+import {chartPng, renderPlotly, renderVega} from '../src/chart-embed.ts';
 
 class Element {
   className=''; textContent=''; isConnected=true; children:Element[]=[];
@@ -25,6 +25,15 @@ test('Vega renders locally through the same library boundary',async()=>{
     const spec={mark:'bar'};let called=false;
     await renderVega(host,spec,async()=>async(_target:HTMLElement,data:unknown)=>{called=true;assert.equal(data,spec);});
     assert.equal(called,true);assert.equal(created.includes('script'),false);
+  });
+});
+test('SVG-backed charts export from the rendered view without a canvas or rerun',async()=>{
+  await withDocument(async host=>{
+    await renderVega(host,{},async()=>async()=>({view:{toImageURL:async(format:string)=>`vega-${format}`}}));
+    await renderPlotly(host,{},async()=>({newPlot:async()=>{},toImage:async(_,options)=>`plotly-${options.format}`}));
+    assert.equal(await chartPng(host.children[0] as HTMLElement),'vega-png');
+    assert.equal(await chartPng(host.children[1] as HTMLElement),'plotly-png');
+    await assert.rejects(chartPng(host),/ready/);
   });
 });
 test('a renderer failure reports a readable error without claiming a CDN is needed',async()=>{

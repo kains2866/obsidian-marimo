@@ -9,6 +9,7 @@
 import {chatMessages, extractUiElements, isSupportedWidget, labelText, optionLabels, tableRows, tableViewModel, tabsLabels, valueForWidget, type TableSort, type UiElement, type WidgetMarkup} from './ui-elements';
 
 export interface WidgetDeps {
+  shared?:boolean;
   /** Push a value to the kernel; the view owns serialisation and error handling. */
   send(objectId: string, value: unknown): void;
   /** Invoke a widget function RPC (chat's send_prompt); rejects on failure. */
@@ -79,8 +80,11 @@ function buildWidget(element: UiElement, innerHtml: string, deps: WidgetDeps): H
   const wrapper = node('div', 'marimo-native-widget');
   wrapper.dataset.objectId = element.objectId;
   wrapper.dataset.kind = element.kind;
+  if(deps.shared&&(element.kind==='chat'||element.kind==='chatbot')){
+    wrapper.textContent=deps.translate('请在 Notebook 中使用对话。','Use chat in the notebook.');return wrapper;
+  }
   const label = labelText(element.attrs.label);
-  if (label) {
+  if (label&&element.kind!=='button') {
     const caption = node('div', 'marimo-native-widget-label');
     caption.textContent = label;
     wrapper.append(caption);
@@ -107,11 +111,12 @@ function buildWidget(element: UiElement, innerHtml: string, deps: WidgetDeps): H
       const steps = Array.isArray(attrs.steps) ? attrs.steps.map(Number).filter(Number.isFinite) : [];
       const start = steps.length ? steps[0] : numberAttribute(attrs, 'start', 0);
       const stop = steps.length ? steps[steps.length - 1] : numberAttribute(attrs, 'stop', 100);
-      const step = steps.length > 1 ? Math.abs(steps[1] - steps[0]) : 1;
+      const step = steps.length > 1 ? Math.abs(steps[1] - steps[0]) : Math.abs(numberAttribute(attrs,'step',1));
       const initial = Array.isArray(attrs.initialValue) ? attrs.initialValue.map(Number) : [numberAttribute(attrs, 'initialValue', start)];
       if (element.kind === 'slider') {
         const range = document.createElement('input');
         range.type = 'range';
+        range.setAttribute('aria-label',label||deps.translate('滑块','Slider'));
         range.className = 'marimo-native-widget-range';
         range.min = String(Math.min(start, stop));
         range.max = String(Math.max(start, stop));

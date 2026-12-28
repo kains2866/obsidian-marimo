@@ -15,6 +15,13 @@ import {encodeMarkdownCell, headingLevel, outlineEntries, parseMarkdownCell} fro
 import {generateCellCode, refactorCellCode, fetchInlineCompletion, renderFocusedContext, type AIContext} from './ai';
 import {inlineSuggestion} from './inline-complete';
 import {renderPlotly, renderVega} from './chart-embed';
+import {saveSnapshot} from './snapshot';
+import {adjacent,previewCount,resolveCell,cellKey} from './notebook-links';
+import {batchMove} from './library';
+import {callAt,diagnose} from './notebook-tools';
+import {openWorkbench,type Tool} from './workbench';
+import {copyReference,openCompanion,showBacklinks} from './knowledge';
+import type {Session} from './sessions';
 import {cellTemplate, type CellKind} from './cell-templates';
 import {canAdoptClaim, cellActions, connectionState, environmentLabel, normalizeCellStatus, shouldApplyResult, shouldApplyStopResult, showPrototypeInfo, statusView, toolbarAvailability, type CellStatus, type ConnectionState, type RunPhase} from './status';
 import {fileFromViewState} from './file-state';
@@ -47,6 +54,15 @@ export class MarimoView extends EditableFileView {
   private backend: Backend | null = null;
   private editors = new Map<string, CellEditor>();
   private outputs = new Map<string, HTMLElement>();
+  private rows = new Map<string,HTMLElement>();
+  private multi=new Set<string>();
+  private suspended=new Map<string,{host:HTMLElement;state:EditorState;editable:Compartment}>();
+  private viewport?:IntersectionObserver;
+  private diagnostics=new Map<string,number>();
+  private session?:Session;
+  get sharedRoots(){return this.session?.roots??new Set<HTMLElement>();}
+  hasUnsavedChanges(){return this.dirty;}
+  private selectedRow:HTMLElement|null=null;
   cells: Cell[] = [];
   private status!: HTMLElement;
   private toolbar!: HTMLElement;
@@ -150,6 +166,7 @@ export class MarimoView extends EditableFileView {
     this.status.dataset.tone = view.tone;
   }
   private updateControls(): void {
+    for(const root of this.sharedRoots)root.inert=this.busy||this.runPhase==='running';
     const available = toolbarAvailability({connection:this.connection(), run:this.runPhase, ready:this.notebookReady, hasDraft:this.hasDraft, stopping:this.stopping, busy:this.busy, hasStale:this.hasStaleCells()});
     this.connectButton.hidden = !this.notebookReady || (this.connection() !== 'disconnected' && !this.connecting);
     this.connectButton.disabled = !available.connect;
@@ -190,6 +207,7 @@ export class MarimoView extends EditableFileView {
    * that reports execution clears the mark again.
    */
   private markCellStale(cellId:string):void {
+    this.session?.live.detach();
     const row=this.rowFor(cellId);
     if(!row||row.dataset.stale==='true')return;
     row.dataset.stale='true';
@@ -205,9 +223,10 @@ export class MarimoView extends EditableFileView {
     if(!this.body) return;
     const state = {connection:this.connection(), run:this.runPhase, busy:this.busy};
     if(this.addButton) this.addButton.disabled = !cellActions({...state, count:this.cells.length, index:-1}).add;
-    const rows = Array.from(this.body.querySelectorAll<HTMLElement>('.marimo-native-cell'));
-    rows.forEach((row, index) => {
-      const available = cellActions({...state, count:rows.length, index});
+    this.cells.forEach((cell, index) => {
+      const row=this.rows.get(cell.id);
+      if(!row)return;
+      const available = cellActions({...state, count:this.cells.length, index});
       const button = (action:string) => row.querySelector<HTMLButtonElement>(`button[data-action="${action}"]`);
       const insert = button('cell-insert'); if(insert) insert.disabled = !available.add;
       const up = button('cell-up'); if(up) up.disabled = !available.up;
@@ -287,6 +306,9 @@ export class MarimoView extends EditableFileView {
   // ---------------------------------------------------------------- shell
 
   async onOpen(): Promise<void> {
+    this.addAction('panels-top-left',this.plugin.t('Notebook 工作台','Notebook tools'),()=>this.tools());
+    this.addAction('notebook-tabs',this.plugin.t('打开配套笔记','Open companion note'),()=>this.knowledgeAction('companion',false));
+    this.addAction('links-coming-in',this.plugin.t('查看反向链接','Show backlinks'),()=>this.knowledgeAction('backlinks',false));
     this.lastActive=Date.now();
     this.registerEvent(this.app.workspace.on('active-leaf-change',leaf=>{if(leaf?.view===this)this.lastActive=Date.now();}));
     this.contentEl.empty();this.contentEl.addClass('marimo-native');
@@ -417,10 +439,11 @@ export class MarimoView extends EditableFileView {
       // stop() or a file switch during the claim: release instead of starting a kernel.
       if(!canAdoptClaim({generation},{generation:this.loadGeneration,closed:this.closed,stopping:this.stopping})) {this.plugin.release(lease);return;}
       this.lease=lease;
-      const backend = new Backend(this.plugin.getPythonPath(), this.plugin.absolutePath(this.filename), frame => {if(this.backend===backend)this.receive(frame);});
+      this.session=this.plugin.sessions.get(filename);
+      const backend=this.session.backend;
       this.backend = backend;
-      await backend.start();
-      if(this.closed||this.backend!==backend) {if(this.lease===lease)this.lease=null;this.plugin.release(lease);void backend.close(); return;}
+      await this.session.start(this);
+      if(this.closed||this.backend!==backend) {if(this.lease===lease)this.lease=null;this.plugin.release(lease);return;}
       this.showNotice('','info');
       this.refreshEnvironment();
       this.refreshRecovery();
@@ -452,6 +475,7 @@ export class MarimoView extends EditableFileView {
     const generation=++this.loadGeneration;
     const operation=++this.operation;
     this.stopping=true;
+    const session=this.session;this.session=undefined;
     this.updateControls();
     const backend=this.backend;
     this.backend=null;
@@ -462,7 +486,7 @@ export class MarimoView extends EditableFileView {
     this.setCellsReadOnly();
     this.clearCellStatuses();
     const lease=this.lease;this.lease=null;
-    try{await backend?.close();}
+    try{await (session?.close()??backend?.close());}
     catch(error){if(this.loadGeneration===generation)this.showNotice(String(error),'error');}
     finally{
       this.plugin.release(lease);
@@ -487,9 +511,9 @@ export class MarimoView extends EditableFileView {
     return encodeMarkdownCell(doc,this.markdownFStrings.has(cellId)?'f':'');
   }
 
-  private readCells(): Cell[] {
+  readCells(): Cell[] {
     return this.cells.map(cell => {
-      const doc=this.editors.get(cell.id)?.view.state.doc.toString();
+      const doc=(this.editors.get(cell.id)?.view.state??this.suspended.get(cell.id)?.state)?.doc.toString();
       return {...cell, code:doc===undefined?cell.code:this.cellCode(cell.id,doc)};
     });
   }
@@ -503,6 +527,7 @@ export class MarimoView extends EditableFileView {
       await backend.request(method, {cells});
       if(!shouldApplyResult({backend,operation},{backend:this.backend,operation:this.operation})) return;
       if(method==='save') {
+        this.session?.saved(cells);
         this.dirty = JSON.stringify(this.readCells())!==JSON.stringify(cells);
         this.cells=cells.map(cell=>({...cell}));
         this.baseCodes=cells.map(cell=>cell.code);
@@ -552,8 +577,10 @@ export class MarimoView extends EditableFileView {
    * A widget change is a reactive cycle of its own. Values are coalesced per
    * element and sent one at a time: two cycles must never share the socket.
    */
-  private queueWidgetValue(objectId: string, value: unknown): void {
+  queueWidgetValue(objectId: string, value: unknown): void {
     if(this.closed||!this.backend) return;
+    this.session?.mirror(objectId,value);
+    if(typeof value==='number')this.syncControl(objectId,value);
     this.widgetPending.set(objectId,value);
     if(!this.widgetFlush) this.widgetFlush=this.flushWidgetQueue().finally(()=>{this.widgetFlush=null;});
   }
@@ -581,7 +608,7 @@ export class MarimoView extends EditableFileView {
     }
   }
 
-  private receive(frame: BackendMessage): void {
+  receive(frame: BackendMessage): void {
     if(this.closed) return;
     if(frame.type==='ready') {
       // The draft is compared against the file it was taken from, never against
@@ -695,6 +722,12 @@ export class MarimoView extends EditableFileView {
         && !this.markdownFStrings.has(String(data.cell_id));
       display.empty();
       if(!suppress)this.renderOutput(display, data.output);
+      const id=String(data.cell_id);
+      if(isErrorOutput(data.output)){
+        const trace=display.textContent??'';
+        const line=trace.match(/(?:line\s+|\.py:)(\d+)/i);
+        if(line)this.issueAt(id,Number(line[1]),1,trace.trim().split('\n').at(-1)?.slice(0,140)??'Error');
+      }else this.rowFor(id)?.querySelector('.marimo-diagnostic')?.remove();
     }
     if(Array.isArray(data.console)) {if(data.console.length===0)consoleEl.empty(); else for(const output of data.console)this.renderOutput(consoleEl,output);}
     else if(data.console) this.renderOutput(consoleEl,data.console);
@@ -707,11 +740,27 @@ export class MarimoView extends EditableFileView {
   // ---------------------------------------------------------------- cells
 
   private renderCells(readOnly=false): void {
+    this.disposeViewport();this.multi.clear();
+    if(!readOnly&&this.cells.length>80){
+      this.viewport=new IntersectionObserver(entries=>{
+        for(const entry of entries){
+          const row=entry.target as HTMLElement,id=row.dataset.cellId!;
+          if(this.rows.get(id)!==row)continue;
+          if(entry.isIntersecting){this.wake(id);continue;}
+          const editor=this.editors.get(id);
+          if(!editor||editor.view.hasFocus||this.markdownMode.has(id)||this.busy)continue;
+          const host=editor.view.dom.parentElement!;
+          host.style.minHeight=`${Math.max(36,host.clientHeight)}px`;
+          this.suspended.set(id,{host,state:editor.view.state,editable:editor.editable});
+          editor.view.destroy();this.editors.delete(id);
+        }
+      },{root:this.contentEl,rootMargin:'650px'});
+    }
     if(this.previewTimer!==null){clearTimeout(this.previewTimer);this.previewTimer=null;}
     this.previewQueue=[];
     this.sourceEditor?.destroy();this.sourceEditor=null;
     for(const editor of this.editors.values()) editor.view.destroy();
-    this.editors.clear(); this.outputs.clear();
+    this.editors.clear(); this.outputs.clear();this.rows.clear();this.selectedRow=null;
     this.markdownPreviews.clear(); this.markdownSourceOpen.clear(); this.markdownSeqs.clear();
     // `markdownMode` is rebuilt per row below; `markdownLocked` is the user's
     // explicit language choice and outlives re-renders.
@@ -761,23 +810,43 @@ export class MarimoView extends EditableFileView {
     this.updateControls();
   }
 
-  /** A jump target may still be queued: mount everything before revealing it. */
-  private flushPreviewQueue(): void {
-    if(this.previewTimer!==null){clearTimeout(this.previewTimer);this.previewTimer=null;}
-    if(!this.previewQueue.length)return;
-    const chunk=this.previewQueue.splice(0);
+  /** Keep the remaining preview work on the background timer. */
+  private flushPreviewQueue(target:string): void {
+    if(this.rows.has(target))return;
+    const chunk=this.previewQueue.splice(0,previewCount(this.previewQueue,target));
+    if(!chunk.length)return;
     for(const cell of chunk) this.renderCell(cell,true);
     this.reflowColumns();
     this.updateControls();
   }
 
+  private disposeViewport():void {
+    this.viewport?.disconnect();this.viewport=undefined;this.suspended.clear();
+    for(const timer of this.diagnostics.values())window.clearTimeout(timer);
+    this.diagnostics.clear();
+  }
+  private wake(id:string):void {
+    const cached=this.suspended.get(id);if(!cached)return;
+    this.suspended.delete(id);cached.host.style.minHeight='';
+    const view=new EditorView({parent:cached.host,state:cached.state});
+    if(!this.backend)view.dispatch({effects:cached.editable.reconfigure([EditorState.readOnly.of(true),EditorView.editable.of(false)])});
+    this.editors.set(id,{view,editable:cached.editable});
+  }
   private renderCell(cell:Cell, readOnly:boolean): HTMLElement {
     const config=readCellConfig(cell.config);
     cell.config=config;
     const presentation=cellPresentation(config);
     const row=this.body.createDiv({cls:'marimo-native-cell'});
+    this.rows.set(cell.id,row);
+    row.tabIndex=-1;
     row.dataset.cellId = cell.id;
-    row.addEventListener('pointerdown',()=>this.selectCell(cell.id));
+    row.addEventListener('pointerdown',event=>{
+      this.wake(cell.id);
+      if((event.metaKey||event.ctrlKey||event.shiftKey)&&!(event.target as HTMLElement).closest('.cm-editor,button,input,textarea')){
+        event.preventDefault();this.toggleBatch(cell.id,event.shiftKey);
+      }
+      this.selectCell(cell.id);
+    });
     row.addEventListener('focusin',()=>this.selectCell(cell.id));
 
     const gutter=row.createDiv({cls:'marimo-native-gutter'});
@@ -826,11 +895,12 @@ export class MarimoView extends EditableFileView {
     // Ghost text needs an AI provider and an editable Python cell.
     const inline=(!markdown&&!readOnly&&this.plugin.settings.aiInline&&this.plugin.settings.aiBaseUrl&&this.plugin.settings.aiApiKey)
       ?[inlineSuggestion(({prefix,suffix})=>this.fetchInline(prefix,suffix))]:[];
-    const editor=new EditorView({parent:host,state:EditorState.create({doc:markdown?markdown.markdown:cell.code,extensions:[editable.of([EditorState.readOnly.of(readOnly),EditorView.editable.of(!readOnly)]),...language,...inline,lineNumbers(),highlightActiveLine(),highlightActiveLineGutter(),history(),
+    const state=EditorState.create({doc:markdown?markdown.markdown:cell.code,extensions:[editable.of([EditorState.readOnly.of(readOnly),EditorView.editable.of(!readOnly)]),...language,...inline,lineNumbers(),highlightActiveLine(),highlightActiveLineGutter(),history(),
       // Notebook gestures come before the default keymap so Shift-Enter runs
       // instead of inserting a newline.
       keymap.of([
         {key:'Mod-Enter', run:()=>{void this.runCell(cell.id);return true;}},
+        {key:'Shift-Tab',run:()=>{void this.helpAt(cell.id);return true;}},
         {key:'Shift-Enter', run:()=>{void this.runCellAndAdvance(cell.id);return true;}},
         // The reorder shortcuts mirror the marimo menu; unused combinations in
         // Obsidian's default map are free, taken ones simply keep working.
@@ -847,11 +917,19 @@ export class MarimoView extends EditableFileView {
         this.updateStatus();
         // The code no longer matches what the kernel executed.
         this.markCellStale(cell.id);
+        if(!markdown)this.scheduleDiagnostic(cell.id,update.state.doc.toString());
         this.scheduleMarkdownRefresh(cell.id);
       }
-    }),EditorView.theme({'&':{fontFamily:'var(--font-monospace)',fontSize:'var(--code-size)'},'.cm-content':{caretColor:'var(--text-normal)'},'.cm-gutters':{backgroundColor:'transparent',color:'var(--text-faint)',border:'none'},'&.cm-focused':{outline:'none'}})]})});
-    this.editors.set(cell.id,{view:editor,editable});
-    if(markdown&&!readOnly) {
+    }),EditorView.theme({'&':{fontFamily:'var(--font-monospace)',fontSize:'var(--code-size)'},'.cm-content':{caretColor:'var(--text-normal)'},'.cm-gutters':{backgroundColor:'transparent',color:'var(--text-faint)',border:'none'},'&.cm-focused':{outline:'none'}})]});
+    const defer=this.viewport&&!markdown&&this.rows.size>12;
+    const editor=defer?null:new EditorView({parent:host,state});
+    if(editor)this.editors.set(cell.id,{view:editor,editable});
+    else {
+      host.style.minHeight=`${Math.min(500,state.doc.lines*24+16)}px`;
+      this.suspended.set(cell.id,{host,state,editable});
+    }
+    this.viewport?.observe(row);
+    if(markdown&&!readOnly&&editor) {
       // Native behavior: clicking away collapses the editor and leaves the
       // pure rendered view, exactly like marimo's hide_code markdown cells.
       editor.dom.addEventListener('focusout',()=>{
@@ -1243,6 +1321,11 @@ export class MarimoView extends EditableFileView {
     if(this.plugin.settings.aiBaseUrl&&this.plugin.settings.aiApiKey) {
       item('cell-ai','bot',this.plugin.t('AI 重构此单元格','Refactor with AI'),()=>this.promptRefactor(cellId),this.kbdLabel('Mod+Shift+E'));
     }
+    item('cell-reference','link',this.plugin.t('复制单元格交互引用','Copy interactive cell reference'),()=>void copyReference(this.plugin,this.filename,this.readCells(),cellId));
+    item('cell-name','tag',this.plugin.t('命名与引用','Name and references'),()=>{this.selectCell(cellId);this.tools('links');});
+    item('cell-select','list-checks',this.multi.has(cellId)?this.plugin.t('移出多选','Deselect cell'):this.plugin.t('加入多选','Select for batch'),()=>this.toggleBatch(cellId,false));
+    if(this.multi.size)item('batch','layers',this.plugin.t(`批量操作 (${this.multi.size})`,`Batch actions (${this.multi.size})`),()=>this.tools('batch'));
+    item('cell-snapshot','camera',this.plugin.t('保存快照并复制嵌入链接','Save snapshot and copy embed'),()=>void this.captureSnapshot(cellId));
     item('cell-clear','eraser',this.plugin.t('清除输出','Clear output'),()=>this.clearCellOutput(cellId));
     separator();
     item('hide-code',config.hideCode?'eye':'eye-off',config.hideCode?this.plugin.t('显示代码','Show code'):this.plugin.t('隐藏代码','Hide code'),()=>void this.setCellConfig(cellId,{hideCode:!config.hideCode}));
@@ -1326,6 +1409,119 @@ export class MarimoView extends EditableFileView {
     }
   }
 
+  private async captureSnapshot(cellId:string):Promise<void> {
+    const output=this.outputs.get(cellId);
+    const position=this.cells.findIndex(cell=>cell.id===cellId)+1;
+    if(!output||!position||this.busy||this.runPhase==='running'||this.hasStaleCells()||this.erroredCells.has(cellId)) {
+      new Notice(this.plugin.t('请先运行已修改的单元格，等待执行成功。','Run pending cells and wait for a successful result.'));
+      return;
+    }
+    try {
+      const file=await saveSnapshot(this.app.vault,this.filename,position,output);
+      try {
+        const target=file.extension==='md'?`${file.basename}#^marimo-result`:file.name;
+        await navigator.clipboard.writeText(`![[${target}]]`);
+        new Notice(this.plugin.t('快照已保存，可粘贴到笔记中。','Snapshot saved. Paste the embed into a note.'));
+      } catch {
+        new Notice(this.plugin.t('复制失败，快照已保存到 ','Could not copy. Snapshot saved to ')+file.path);
+      }
+    } catch(error) {
+      new Notice(this.plugin.t('无法保存快照，请检查输出和目录权限。','Cannot save snapshot. Check the output and folder permissions.')+' '+String(error));
+    }
+  }
+
+  tools(tool:Tool='versions'):void {openWorkbench(this.plugin,this,tool);}
+  private toggleBatch(id:string,range:boolean):void {
+    const start=this.cells.findIndex(c=>c.id===this.selectedId),end=this.cells.findIndex(c=>c.id===id);
+    if(range&&start>=0)for(const c of this.cells.slice(Math.min(start,end),Math.max(start,end)+1))this.multi.add(c.id);
+    else if(this.multi.has(id))this.multi.delete(id);else this.multi.add(id);
+    for(const [key,row] of this.rows)row.toggleClass('is-batch',this.multi.has(key));
+  }
+  chooseCells(ids:Set<string>):void {
+    this.multi=new Set(ids);
+    for(const [id,row] of this.rows)row.toggleClass('is-batch',ids.has(id));
+    if(!ids.size){this.selectedId=null;this.selectedRow?.removeClass('is-selected');}
+  }
+  batchCells():Cell[]{return this.readCells().filter(c=>this.multi.size?this.multi.has(c.id):c.id===this.selectedId);}
+  async batch(action:'up'|'down'|'copy'|'paste'|'clear'|'run'):Promise<void> {
+    const selected=this.batchCells();
+    if(action==='clear'){this.chooseCells(new Set());return;}
+    if(action==='copy'){
+      if(selected.length)await navigator.clipboard.writeText(JSON.stringify({marimoCells:selected.map(c=>c.code)}));return;
+    }
+    if(!this.canEditStructure())throw new Error(this.plugin.t('请先连接并等待运行结束','Connect and wait for the current run'));
+    if(action==='run'){if(selected.length)await this.perform('run',selected);return;}
+    if(action==='paste'){
+      const text=await navigator.clipboard.readText();
+      if(text.length>1000000)throw new Error('Clipboard too large');
+      const codes=JSON.parse(text).marimoCells;
+      if(!Array.isArray(codes)||!codes.length||codes.length>100||!codes.every(c=>typeof c==='string'))throw new Error('Expected copied marimo cells');
+      const all=this.readCells(),at=all.findIndex(c=>c.id===this.selectedId);
+      all.splice(at<0?all.length:at+1,0,...codes.map(code=>({id:'paste-'+crypto.randomUUID(),code})));
+      await this.restoreVersion(all);return;
+    }
+    this.cells=batchMove(this.readCells(),new Set(selected.map(c=>c.id)),action==='up'?-1:1);
+    this.markStructuralChange();this.reflowColumns();this.updateControls();this.refreshOutline();
+  }
+  async restoreVersion(target:Cell[]):Promise<void>{
+    if(!target.length||!this.canEditStructure()||!this.backend)throw new Error(this.plugin.t('请先连接内核','Connect a kernel first'));
+    this.plugin.library.checkpoint(this.filename,this.readCells(),this.plugin.t('恢复前','Before restore'));
+    const backend=this.backend,operation=++this.operation;this.busy=true;this.updateControls();
+    try{
+      const previous=new Map(this.cells.map(c=>[c.id,readCellConfig(c.config)]));
+      const resolved=await this.adoptCells(backend,target);
+      for(const [i,cell] of resolved.entries()){
+        const config=readCellConfig(target[i].config);
+        if(JSON.stringify(previous.get(cell.id)??readCellConfig(undefined))!==JSON.stringify(config))await backend.request('config',{cellId:cell.id,config:wireConfig(config)});
+        cell.config=config;
+      }
+      if(this.backend!==backend||this.operation!==operation)return;
+      this.cells=resolved;this.markStructuralChange();this.renderCells();
+      for(const cell of this.cells)this.markCellStale(cell.id);
+      this.persistDraft();this.showNotice(this.plugin.t('已载入草稿，请检查后运行并保存。','Draft loaded. Review before running and saving.'),'info');
+    }catch(error){this.structureFailed(backend,operation,error);throw error;}
+    finally{if(operation===this.operation){this.busy=false;this.updateControls();}}
+  }
+  async inspectValue(name:string,help=false):Promise<{type?:string;data?:unknown;doc?:string;signature?:string}>{
+    const backend=this.backend;
+    if(!backend||!this.canEditStructure()||this.runPhase==='running')throw new Error(this.plugin.t('请先成功运行 Notebook','Run the notebook first'));
+    this.busy=true;this.updateControls();
+    try{
+      const result=await backend.request('inspect',{name,help});
+      if(!result.returnValue||this.backend!==backend)throw new Error('No value');
+      return result.returnValue as {type:string;data?:unknown;signature?:string;doc?:string};
+    }finally{if(this.backend===backend){this.busy=false;this.updateControls();}}
+  }
+  private async helpAt(id:string):Promise<void>{
+    const state=this.editors.get(id)?.view.state;if(!state)return;
+    const name=callAt(state.sliceDoc(0,state.selection.main.head));if(!name)return;
+    try{
+      const result=await this.inspectValue(name,true);
+      const dialog=new Modal(this.app);dialog.titleEl.setText(name+' · '+result.type);
+      dialog.contentEl.createEl('pre',{cls:'marimo-doc',text:name+(result.signature??'')+'\n\n'+(result.doc??'')});dialog.open();
+    }catch(error){new Notice(String(error));}
+  }
+  private scheduleDiagnostic(id:string,code:string):void {
+    window.clearTimeout(this.diagnostics.get(id));
+    const row=this.rowFor(id);row?.querySelector('.marimo-diagnostic')?.remove();
+    if(!row||!code.trim()||code.length>200000)return;
+    const timer=window.setTimeout(async()=>{
+      const issue=await diagnose(this.plugin.getPythonPath(),code).catch(()=>null);
+      if(this.diagnostics.get(id)!==timer||!issue||this.rowFor(id)!==row||this.cellSource(id)!==code)return;
+      this.issueAt(id,issue.line,issue.column,issue.message);
+    },600);this.diagnostics.set(id,timer);
+  }
+  private issueAt(id:string,line:number,column:number,message:string):void {
+    const row=this.rowFor(id);if(!row)return;
+    row.querySelector('.marimo-diagnostic')?.remove();
+    const button=row.querySelector<HTMLElement>('.marimo-native-cell-content')?.createEl('button',{cls:'marimo-diagnostic',text:`${line}:${column} · ${message}`});
+    if(button)button.onclick=()=>{
+      this.revealCell(id);row.removeClass('is-code-hidden');const editor=this.editors.get(id)?.view;if(!editor)return;
+      const target=editor.state.doc.line(Math.max(1,Math.min(line,editor.state.doc.lines)));
+      editor.dispatch({selection:{anchor:Math.min(target.to,target.from+Math.max(0,column-1)),head:target.to},scrollIntoView:true});editor.focus();
+    };
+  }
+
   private closeCellMenu(): void {
     if(this.menuDismiss){
       document.removeEventListener('pointerdown',this.menuDismiss,{capture:true});
@@ -1356,7 +1552,9 @@ export class MarimoView extends EditableFileView {
   private selectCell(id:string, force=false): void {
     if(this.selectedId===id && !force) return;
     this.selectedId=id;
-    this.body.querySelectorAll<HTMLElement>('.marimo-native-cell').forEach(row=>{row.toggleClass('is-selected',row.dataset.cellId===id);});
+    this.selectedRow?.removeClass('is-selected');
+    this.selectedRow=this.rowFor(id);
+    this.selectedRow?.addClass('is-selected');
     // Dock panels (outline/dependencies) follow the selection without a full
     // re-render: they listen for this event and toggle highlight classes.
     this.app.workspace.trigger('marimo-selection-changed',id);
@@ -1369,6 +1567,7 @@ export class MarimoView extends EditableFileView {
     return !!this.backend && !this.busy && !this.closed && !this.connecting && !this.stopping;
   }
   private markStructuralChange():void {
+    this.session?.live.detach();
     this.dirty=true;
     if(this.runPhase!=='none')this.changedSinceRun=true;
   }
@@ -1438,7 +1637,7 @@ export class MarimoView extends EditableFileView {
       // A markdown row folds its source: open it so the caret lands in the
       // editor and the user can type right away.
       if(kind==='markdown')this.openMarkdownSource(id);
-      this.editors.get(id)?.view.focus();
+      this.wake(id);this.editors.get(id)?.view.focus();
       this.refreshOutline();
       return id;
     } catch(error) {
@@ -1567,7 +1766,7 @@ export class MarimoView extends EditableFileView {
         }
       }
     }
-    const cells=this.cells.map(cell=>({id:cell.id,code:this.editors.get(cell.id)?.view.state.doc.toString()??cell.code}));
+    const cells=this.cells.map(cell=>({id:cell.id,code:this.cellSource(cell.id)}));
     const code=renderFocusedContext(cells,focusId,relatedIds);
     return {code,variables:this.currentVariables().map(({name,datatype,value})=>({name,datatype,value}))};
   }
@@ -1699,22 +1898,69 @@ export class MarimoView extends EditableFileView {
 
   /** Jump from the sidebar outline (or rail) to a cell and select it. */
   revealCell(cellId:string): void {
-    this.flushPreviewQueue();
-    this.rowFor(cellId)?.scrollIntoView({block:'start',behavior:'smooth'});
+    this.flushPreviewQueue(cellId);
+    this.wake(cellId);
+    const row=this.rowFor(cellId);
+    if(!row)return;
+    row.scrollIntoView({block:'nearest',behavior:'instant'});
     this.selectCell(cellId);
   }
+
+  navigateCell(step:1|-1,checking:boolean):boolean {
+    const id=adjacent(this.cells,this.selectedId,step);
+    if(!id||this.closed||!this.notebookReady)return false;
+    if(!checking){
+      this.revealCell(id);
+      const editor=this.editors.get(id)?.view;
+      if(editor?.dom.getClientRects().length)editor.focus();
+      else this.rowFor(id)?.focus({preventScroll:true});
+    }
+    return true;
+  }
+
+  knowledgeAction(action:'companion'|'backlinks'|'copy-reference',checking:boolean):boolean {
+    if(!this.notebookReady||this.closed||(action==='copy-reference'&&!this.selectedId))return false;
+    if(checking)return true;
+    if(action==='backlinks')showBacklinks(this.plugin,this.filename);
+    else if(action==='companion')void openCompanion(this.plugin,this.filename,this.readCells());
+    else if(this.selectedId)void copyReference(this.plugin,this.filename,this.readCells(),this.selectedId);
+    return true;
+  }
+
+  revealReference(key:string):boolean {
+    const id=resolveCell(this.readCells(),key);
+    if(!id)return false;
+    this.revealCell(id);return true;
+  }
+
+  canShare():boolean {
+    return !!this.backend&&!this.closed&&!this.stopping&&!this.connecting&&!this.busy&&
+      this.runPhase==='finished'&&!this.hasStaleCells();
+  }
+
+  syncControl(id:string,value:number):void {MarimoView.syncSlider(this.body,id,value);}
+  static syncSlider(root:HTMLElement,objectId:string,value:number):void {
+    const selector=`.marimo-native-widget[data-kind="slider"][data-object-id="${CSS.escape(objectId)}"]`;
+    for(const widget of Array.from(root.querySelectorAll(selector))){
+      const range=widget.querySelector<HTMLInputElement>('input[type=range]');
+      if(!range)continue;
+      range.value=String(value);
+      widget.querySelector('.marimo-native-widget-value')?.setText(range.value);
+    }
+  }
+
 
   /**
    * The chat panel's "insert as cell": append the code at the end of the
    * notebook and run it, like the native panel's insert button does.
    */
-  async insertGeneratedCell(code:string): Promise<void> {
+  async insertGeneratedCell(code:string,run=true): Promise<void> {
     const id=await this.insertAfter(null,'python');
     if(!id)return;
     const editor=this.editors.get(id)?.view;
     if(!editor)return;
     editor.dispatch({changes:{from:0,to:editor.state.doc.length,insert:code}});
-    await this.runCell(id);
+    if(run)await this.runCell(id);
   }
 
   // ---------------------------------------------------------- fullscreen output
@@ -1799,7 +2045,7 @@ export class MarimoView extends EditableFileView {
 
   /** The cell's source as shown in the editor (or stored), for sidebar labels. */
   cellSource(cellId:string): string {
-    return this.editors.get(cellId)?.view.state.doc.toString()??this.cells.find(cell=>cell.id===cellId)?.code??'';
+    return (this.editors.get(cellId)?.view.state??this.suspended.get(cellId)?.state)?.doc.toString()??this.cells.find(cell=>cell.id===cellId)?.code??'';
   }
 
   getSelectedCellId(): string|null {return this.selectedId;}
@@ -1844,14 +2090,17 @@ export class MarimoView extends EditableFileView {
   }
 
   private dropRow(cellId:string):void {
+    this.suspended.delete(cellId);
+    const row=this.rows.get(cellId);if(row)this.viewport?.unobserve(row);
+    this.session?.live.clear(cellId);
     this.editors.get(cellId)?.view.destroy();
     this.editors.delete(cellId);
     this.outputs.delete(cellId);
-    this.body.querySelector<HTMLElement>(`.marimo-native-cell[data-cell-id="${CSS.escape(cellId)}"]`)?.remove();
+    this.rows.get(cellId)?.remove();this.rows.delete(cellId);
   }
 
   private rowFor(cellId:string):HTMLElement|null {
-    return this.body.querySelector<HTMLElement>(`.marimo-native-cell[data-cell-id="${CSS.escape(cellId)}"]`);
+    return this.rows.get(cellId)??null;
   }
 
   /** Reordering is local: only the save request decides the file order. */
@@ -1962,6 +2211,7 @@ export class MarimoView extends EditableFileView {
 
   /** Drop a cell's display and console output; the code and status stay. */
   private clearCellOutput(cellId:string):void {
+    this.session?.live.clear(cellId);
     const output=this.outputs.get(cellId);
     if(!output)return;
     output.querySelector<HTMLElement>('.marimo-native-display')?.empty();
@@ -2028,7 +2278,7 @@ export class MarimoView extends EditableFileView {
   private runCellAndAdvance(cellId:string):void {
     const next=nextCellId(this.cells,cellId);
     void this.runCell(cellId);
-    if(next&&!this.closed)this.editors.get(next)?.view.focus();
+    if(next&&!this.closed){this.wake(next);this.editors.get(next)?.view.focus();}
   }
 
   private async runStale():Promise<void> {
@@ -2078,7 +2328,7 @@ export class MarimoView extends EditableFileView {
       // A markdown cell is prose; running the Python formatter over its bare
       // markdown would mangle the text. The wrapper is already canonical.
       if(this.markdownMode.has(cell.id))continue;
-      codes[cell.id]=this.editors.get(cell.id)?.view.state.doc.toString()??cell.code;
+      codes[cell.id]=this.cellSource(cell.id);
     }
     if(!Object.keys(codes).length)return;
     const operation=++this.operation;
@@ -2090,7 +2340,7 @@ export class MarimoView extends EditableFileView {
       for(const [id,code] of Object.entries(result.codes??{})) {
         // Never let a formatter answer overwrite a markdown document.
         if(this.markdownMode.has(id))continue;
-        const editor=this.editors.get(id);
+        this.wake(id);const editor=this.editors.get(id);
         if(!editor)continue;
         const current=editor.view.state.doc.toString();
         if(current===code)continue;
@@ -2119,7 +2369,7 @@ export class MarimoView extends EditableFileView {
     if(!word||(word.from===word.to&&!context.explicit))return null;
     try {
       const result=await backend.request('complete',{cellId,document:context.state.sliceDoc(0,context.pos)});
-      const options=(result.options??[]).map(option=>({label:option.name,type:option.type||undefined,detail:option.info||undefined}));
+      const options=(result.options??[]).map(option=>({label:option.name,type:option.type||undefined,detail:option.type||undefined,info:option.info||undefined}));
       if(!options.length||this.closed)return null;
       return {from:Math.max(0,context.pos-(result.prefixLength??0)),options};
     } catch { return null; }
@@ -2155,6 +2405,10 @@ export class MarimoView extends EditableFileView {
 
   private renderOutput(target: HTMLElement, raw: unknown): void {
     if(isStdinOutput(raw)) {this.renderStdinPrompt(target, raw); return;}
+    MarimoView.paint(this.plugin,this.filename,this.backend,(id,value)=>this.queueWidgetValue(id,value),target,raw);
+  }
+  static paint(plugin:MarimoPlugin,filename:string,backend:Backend|null,send:(id:string,value:unknown)=>void,target:HTMLElement,raw:unknown,shared?:()=>boolean):void {
+    if(isStdinOutput(raw))return;
     const output=safeOutput(raw);
     // Failures keep their channel/mime so the view can apply the error tone.
     const errorClass=isErrorOutput(raw)?' is-error':'';
@@ -2162,7 +2416,7 @@ export class MarimoView extends EditableFileView {
       // `safeOutput` already restricted this to base64 raster data.
       const image=target.createEl('img',{cls:'marimo-native-image'});
       image.src=`data:${output.mime};base64,${output.text}`;
-      image.alt=this.plugin.t('图像输出','Image output');
+      image.alt=plugin.t('图像输出','Image output');
       return;
     }
     if(output.kind==='text') {if(output.text)target.createEl('pre',{cls:'marimo-native-text'+errorClass,text:output.text}); return;}
@@ -2195,8 +2449,8 @@ export class MarimoView extends EditableFileView {
         let resolved=src;
         if(!isAllowedImageSource(src)) {
           const linkpath=normalizeLinkpath(src);
-          const dest=linkpath?this.app.metadataCache.getFirstLinkpathDest(linkpath,this.filename):null;
-          resolved=dest?this.app.vault.getResourcePath(dest):null;
+          const dest=linkpath?plugin.app.metadataCache.getFirstLinkpathDest(linkpath,filename):null;
+          resolved=dest?plugin.app.vault.getResourcePath(dest):null;
         }
         if(!resolved) {image.remove(); return;}
         for(const attr of Array.from(image.attributes)) if(attr.name!=='src'&&attr.name!=='alt') image.removeAttribute(attr.name);
@@ -2212,17 +2466,18 @@ export class MarimoView extends EditableFileView {
       const wrapper=target.createDiv({cls:'marimo-native-html'+errorClass});
       wrapper.appendChild(fragment);
       mountWidgets(wrapper, extracted.widgets, {
-        send:(objectId,value)=>this.queueWidgetValue(objectId,value),
+        shared:!!shared,
+        send:(objectId,value)=>{if(!shared||shared())send(objectId,value);},
         invoke:async(namespace,functionName,args)=>{
-          if(!this.backend)throw new Error(this.plugin.t('未连接内核','Kernel not connected'));
-          return this.backend.request('function',{namespace,functionName,args});
+          if(!backend||(shared&&!shared()))throw new Error(plugin.t('未连接内核','Kernel not connected'));
+          return backend.request('function',{namespace,functionName,args});
         },
-        translate:(zh,en)=>this.plugin.t(zh,en),
+        translate:(zh,en)=>plugin.t(zh,en),
         sanitize:html=>sanitizeHTMLToDom(html),
       });
       return;
     }
-    target.createDiv({cls:'marimo-native-unsupported',text:this.plugin.t('此输出类型尚未适配：','Output type not yet supported: ')+output.text});
+    target.createDiv({cls:'marimo-native-unsupported',text:plugin.t('此输出类型尚未适配：','Output type not yet supported: ')+output.text});
   }
 
   /** `input()` prompt with a local answer box; the answer goes to the kernel. */
@@ -2332,6 +2587,7 @@ export class MarimoView extends EditableFileView {
   // ---------------------------------------------------------------- teardown
 
   private disconnect():void {
+    void this.session?.close();this.session=undefined;
     this.operation++;this.busy=false;
     // A queued widget value has no session to reach any more.
     this.widgetPending.clear();
@@ -2346,18 +2602,22 @@ export class MarimoView extends EditableFileView {
   }
   private releaseLease():void {const lease=this.lease;this.lease=null;this.plugin.release(lease);}
   private async releaseFileSession():Promise<void> {
+    this.persistDraft();
+    this.disposeViewport();this.multi.clear();
+    const session=this.session;this.session=undefined;
+    if(this.previewTimer!==null){clearTimeout(this.previewTimer);this.previewTimer=null;}
+    this.previewQueue=[];
     this.operation++;this.busy=false;this.connecting=false;this.stopping=false;this.notebookReady=false;
     this.widgetPending.clear();
     this.inspection?.abort();this.inspection=null;
-    this.persistDraft();
     const backend=this.backend;this.backend=null;
     const lease=this.lease;this.lease=null;
-    try{await backend?.close();}catch(error){new Notice(String(error));}
+    try{await (session?.leave(this)??backend?.close());}catch(error){new Notice(String(error));}
     finally {
       this.plugin.release(lease);
       this.sourceEditor?.destroy();this.sourceEditor=null;
       for(const editor of this.editors.values()) editor.view.destroy();
-      this.editors.clear();this.outputs.clear();
+      this.editors.clear();this.outputs.clear();this.rows.clear();this.selectedRow=null;
       this.cells=[];this.baseCodes=[];this.dirty=false;this.runPhase='none';this.changedSinceRun=false;
       this.selectedId=null;this.hasDraft=false;
       this.variableDecls=[];this.variableValues.clear();this.datasets=[];

@@ -1,4 +1,69 @@
 /* Native marimo notebook view. All colors come from Obsidian theme variables. */
+.marimo-tools.modal { width:min(880px,94vw); }
+.marimo-tools-nav,.marimo-tool-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-block:12px; }
+.marimo-tools-nav button[aria-pressed=true] { background:var(--interactive-accent);color:var(--text-on-accent); }
+.marimo-tools-panel { min-height:200px; max-height:60vh;overflow:auto;padding:4px; }
+.marimo-tools-panel summary { cursor:pointer; padding-block:8px; }
+.marimo-tools-panel details details { margin-left:16px; }
+.marimo-tools-panel :is(input[type=text],select,textarea) { display:block;width:100%;max-width:100%;margin-block:8px; }
+.marimo-tools-panel textarea { min-height:104px; }
+.marimo-tools-panel input[type=text] { flex:1 1 180px; }
+.marimo-doc { white-space:pre-wrap;overflow-wrap:anywhere;max-height:36vh;overflow:auto; }
+.marimo-tools-panel :is(span,div,summary) {overflow-wrap:anywhere;}
+.marimo-table-scroll { max-height:42vh;overflow:auto; }
+.marimo-table-scroll td {padding:6px 10px;border-bottom:1px solid var(--background-modifier-border);}
+.marimo-graph>div {display:grid;grid-template-columns:minmax(0,1fr) minmax(80px,auto) minmax(0,1fr);align-items:center;gap:8px;margin-block:12px;}
+.marimo-graph button { display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.marimo-graph span { text-align:center;color:var(--text-muted); }
+.marimo-graph .is-related span {color:var(--text-accent);font-weight:600;}
+.marimo-native-cell.is-batch { background:var(--background-modifier-hover);outline:1px solid var(--interactive-accent); }
+.marimo-native .marimo-diagnostic { color:var(--text-error);white-space:normal;height:auto;text-align:left;padding:8px; }
+@media (max-width:600px){.marimo-graph>div {grid-template-columns:1fr;}}
+
+.marimo-embed-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block: 8px;
+}
+.marimo-embed-bar .marimo-embed-source {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  color: var(--link-color);
+  box-shadow: none;
+  background: transparent;
+  padding-inline: 0;
+}
+.marimo-embed-bar .marimo-embed-source:hover { text-decoration: underline; }
+.marimo-embed-bar button:focus-visible { outline: 2px solid var(--interactive-accent); }
+.marimo-embed-status { color: var(--text-muted); font-size: var(--font-small); }
+.marimo-embed-output { overflow: auto; max-height: 70vh; }
+.marimo-embed-output:empty, .marimo-embed-status:empty { display: none; }
+.marimo-embed-output img { max-width: 100%; }
+.marimo-embed-bar [hidden] { display:none; }
+.marimo-embed { position:relative; }
+.marimo-embed-bar .marimo-embed-source { white-space:nowrap; font-size:var(--font-ui-small); }
+.marimo-embed-status { font-size:var(--font-ui-smaller); margin-block:4px; }
+.marimo-embed-output pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+.marimo-embed-output { container-type:inline-size; }
+.marimo-embed-output h2 { text-wrap:balance; }
+@container (max-width:420px) {
+  .marimo-embed-output .marimo-native-widget[data-kind="slider"] { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px; }
+  .marimo-embed-output .marimo-native-widget-range { grid-column:1/-1;grid-row:2;width:100%;min-width:0; }
+  .marimo-embed-output .marimo-native-widget-value { grid-column:2;grid-row:1; }
+}
+@media (hover:hover) {
+  .marimo-embed.is-live:not(:hover):not(:focus-within) .marimo-embed-bar:has(.marimo-embed-toggle[hidden]) {
+    position:absolute; opacity:0; pointer-events:none;
+  }
+  .marimo-embed.is-live .marimo-embed-bar:has(.marimo-embed-toggle[hidden]) {
+    position:absolute; right:0; top:0; z-index:2; background:var(--background-primary); max-width:85%;
+  }
+}
 
 .marimo-native {
   box-sizing: border-box;
@@ -150,6 +215,11 @@
 }
 .marimo-native-cell:hover::before { background: var(--background-modifier-border-hover, var(--text-faint)); }
 .marimo-native-cell.is-selected::before { background: var(--interactive-accent); }
+.marimo-native-cell:focus-visible, .marimo-native-cell-menu-item:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+.marimo-native-cell { scroll-margin-block: 64px 12px; }
 
 .marimo-native-gutter {
   display: flex;
@@ -298,6 +368,8 @@
 /* The per-cell popover uses fixed positioning so no cell frame or scroll
    container can clip it. Its anchor coordinates are calculated in the view. */
 .marimo-native-cell-menu {
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
   position: fixed;
   right: auto;
   z-index: 100;

@@ -11,7 +11,7 @@ Edit reactive Python notebooks using Obsidian's DOM, CodeMirror editors, theme c
 
 [简体中文](README.zh-CN.md) · [Example notebook](docs/examples/marimo-showcase.py) · [Documentation](docs/README.md) · [Releases](https://github.com/kains2866/obsidian-marimo/releases)
 
-> Early release, version **0.0.2**. Obsidian community-directory approval is pending. Native rendering covers a subset of marimo, rather than every feature of the official editor.
+> [Marimo Native 0.1.0](docs/releases/0.1.0.md) is available through [Obsidian Community Plugins](https://obsidian.md/plugins?id=marimo-native). Native rendering supports a subset of marimo features.
 
 ## What you can do
 
@@ -24,6 +24,25 @@ Edit reactive Python notebooks using Obsidian's DOM, CodeMirror editors, theme c
 - **Optionally connect an AI provider:** generate or refactor cells, chat about the current notebook, and use inline completion through an OpenAI-compatible endpoint you configure.
 
 `Mod+Enter` runs the current cell; `Shift+Enter` runs it and moves to the next cell. For features unavailable in the native UI, the toolbar can explicitly open the notebook in the official browser editor.
+
+### Connect a notebook to your vault
+
+1. Navigate with `Mod+Alt+↑` and `Mod+Alt+↓`, or use **Previous cell** and **Next cell** in the command palette. Rebind these in Hotkeys. `Mod` means Command on macOS and Ctrl elsewhere.
+2. Choose **Open companion note** from the notebook header or command palette. For `lab.py` this creates `lab.py.md` alongside it with an editable `marimo` property, a tag, Wiki links from Markdown cells and references to unique cells. **Show notebook backlinks** lists incoming links. Reopening preserves the note and your edits. It does not regenerate the references.
+3. To use one cell elsewhere, select it and choose **Copy interactive cell reference**. Paste the entire snippet. Obsidian indexes the Wiki link. The `marimo-native` block lets you jump to the source and attach to a running notebook. Opening the notebook honors your auto-connect preference.
+4. Reading a note never launches Python. Review the source before clicking **Enable interaction**. This runs local Python for the referenced notebook and connects its rendered blocks together. Closing the editor leaves the shared kernel available to the note. **Stop interaction** releases that note's subscriptions. The last user to disconnect releases the kernel.
+
+Copied references include a local identifier and a unique source digest for portability. The plugin tracks edits saved in the editor and file renames observed in the vault. Use **Relink cell** with the source open to resolve missing matches. Editing detaches live blocks. Primary outputs are cached locally as text or supported images, with a source-change warning. Caches, aliases and up to 30 checkpoints per notebook are stored unencrypted under `~/.local/state/obsidian-marimo/library/`, outside vault sync. Results may contain private data. Use manual exports for sharing.
+
+### Notebook tools
+
+Use the notebook header or command palette to compare checkpoints, restore a draft, name a cell, find references, select and move cells, copy or paste code, or inspect dependencies. Check a trusted Python interpreter before switching on the next connection. Import checks are static and may miss dynamic imports. Shift+Tab requests signatures and documentation. Data inspection runs a temporary cell and samples up to 100 rows. The AI tab sends a reviewed note excerpt, question and editable context to the configured provider only when you click Send. Python answers can be inserted as drafts.
+
+### Embed a result in a note
+
+Run a cell, choose **Cell settings → Save snapshot and copy embed**, then paste into a Markdown note. Each capture creates a new file beside the `.py` notebook with the cell position and UTC time in its name. Obsidian renders the `![[filename]]` embed even with the plugin disabled and Python stopped.
+
+Text and console output are saved as literal fenced text in a `.md` file. Charts take priority and export as PNG. Standalone inline raster images retain their format. Snapshots are static and do not update on rerun. Results may contain sensitive data and sync with the vault. Review them before sharing.
 
 ## Installation
 
@@ -51,9 +70,9 @@ Packages used by your notebook, such as pandas or Altair, must be installed in t
 
 ### 2. Install the plugin files
 
-Once a release is published, download its **three individual assets**: `main.js`, `manifest.json` and `styles.css`. Put them in `<vault>/.obsidian/plugins/marimo-native/`, then enable **Marimo Native** in Community plugins. No ZIP is needed for Obsidian's update mechanism.
+In **Settings → Community plugins → Browse**, search for **Marimo Native**, install it and enable it. Existing users can select **Check for updates** in Community plugins.
 
-For a source checkout before the first release:
+For manual installation, copy `main.js`, `manifest.json` and `styles.css` from the same GitHub release into `<vault>/.obsidian/plugins/marimo-native/`. To build from source, run the following commands.
 
 ```sh
 npm ci
@@ -84,7 +103,7 @@ Python file association can be disabled in settings. If another plugin owns `.py
 - Native widgets and charts are implemented individually. JavaScript-backed third-party widgets, specialized data editors, file pickers and some layouts are not fully supported. Use the official editor when needed.
 - Static inspection handles supported standard `@app.cell` structures. Unsupported or invalid structures fall back to complete read-only source instead of presenting a partial notebook.
 - A timed-out or oversized protocol response can end a session and require reconnection. Notebooks with separate layout files are not supported for saving.
-- Integration currently includes file opening, themes, outline and notebook side panels. Do not assume all Markdown-only features, Properties or every community plugin work with `.py` notebooks.
+- Properties and tags live in the companion Markdown note. The `.py` file stays standard marimo source. Support for `.py` varies among third-party plugins.
 
 ## Development
 

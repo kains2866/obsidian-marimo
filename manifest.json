@@ -1,9 +1,9 @@
 {
   "id": "marimo-native",
   "name": "Marimo Native",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "minAppVersion": "1.13.0",
-  "description": "Edit and run reactive marimo notebooks with a native interface and a local Python runtime.",
+  "description": "Edit marimo notebooks in native CodeMirror cells and embed live Python sliders, charts and tables in Markdown notes. Run calculations locally.",
   "author": "Kains",
   "isDesktopOnly": true,
   "authorUrl": "https://github.com/kains2866"

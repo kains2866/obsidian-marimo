@@ -1,48 +1,56 @@
 # Marimo Native
 
-[![CI](https://github.com/kains2866/obsidian-marimo/actions/workflows/ci.yml/badge.svg)](https://github.com/kains2866/obsidian-marimo/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Desktop only](https://img.shields.io/badge/Obsidian-Desktop%20only-7c3aed)
-![Runtime](https://img.shields.io/badge/marimo-0.25.2-1b806a)
+**在 Obsidian 里写 Python，把能操作的滑块、图表和表格放进你写结论的那篇笔记。**
 
-**在 Obsidian 中原生编辑 marimo 笔记本，由本地 Python 环境执行。**
+[在 Obsidian 中安装](https://obsidian.md/plugins?id=marimo-native) · [配置环境](#安装) · [试试咖啡店示例](#试试咖啡店示例) · [English](README.md)
 
-单元格使用 Obsidian 的 DOM、CodeMirror、主题色和侧栏。主要笔记本界面不嵌入网页或 webview；保存后仍是标准 marimo `.py` 文件。
+![Obsidian 真实分屏。左侧是 marimo 单元格，右侧是 Markdown 营业复盘。两边的日目标都是 2,300 元，达标天数都是 10 天。](docs/images/notebook-and-note.png)
 
-[English](README.md) · [示例笔记本](docs/examples/marimo-showcase.py) · [文档](docs/README.md) · [发行页面](https://github.com/kains2866/obsidian-marimo/releases)
+*在右侧复盘笔记中拖动滑块，左侧 Notebook 的数字和图表随之更新。两个窗格共用一个本地 marimo 内核。*
 
-> [Marimo Native 0.1.0](docs/releases/0.1.0.md) 可从 [Obsidian 社区插件目录](https://obsidian.md/plugins?id=marimo-native) 安装。原生界面支持部分 marimo 功能。
+## 界面和计算分别在哪里运行？
 
-## 主要功能
+**界面由 Obsidian 原生呈现。** 每个单元格都用 CodeMirror 编辑。Markdown 预览、双向链接和变量侧栏都在 Obsidian 工作区里。插件直接在页面上创建控件、绘制已适配的图表，Notebook 视图不使用 iframe 或 WebView。
 
-- **原生编辑**：增删、移动、拆分单元格；专用 Markdown 编辑；隐藏代码、禁用单元格及折叠输出。
-- **响应式运行**：连接真实的本地 marimo 内核，运行修改过的单元格并重算下游；侧栏查看变量与依赖关系。
-- **先查看，再运行**：新安装默认只读预览 `.py`，明确连接后才执行代码。普通 Python 脚本保持只读。
-- **交互输出**：滑块、文本框、下拉框、表单、tabs、表格等已适配的 `mo.ui` 控件可写回内核；表格支持搜索、排序、行选择。Dataframe 提供结构预览，并非完整数据编辑器。
-- **丰富的结果**：Markdown 编辑预览（含公式）、图片、Plotly 与 Vega/Altair 图表、输入提示和错误。图表库随包构建，不再运行时从 CDN 加载脚本。
-- **导航与保存**：标题大纲、依赖视图、代码补全、运行快捷键、标准 marimo 保存与未保存内容的恢复草稿；拒绝静默覆盖外部修改。
-- **可选 AI**：自行配置兼容 OpenAI 的端点，可生成／重构单元格、进行笔记本对话，以及使用行内补全。
+**计算交给本机的 marimo。** 改动一个值，内核会找出依赖它的单元格并重算结果。源码仍是标准的 marimo `.py` 文件。关闭源码标签页后，也可以继续在已连接的 Markdown 笔记里做实验。
 
-`Mod+Enter` 运行当前单元格；`Shift+Enter` 运行并转到下一单元格。原生界面尚未覆盖的功能，可通过工具栏明确选择在官方浏览器编辑器中打开。
+## 试试咖啡店示例
 
-### 从 Notebook 到知识库
+[配置环境](#安装)后，在同一个 Python 环境中安装 `altair`。将 [coffee.py](docs/examples/coffee.py) 和 [June sales review.md](docs/examples/June%20sales%20review.md) 的原始文件保存到**仓库根目录**，保留文件名。示例笔记按 `coffee.py` 这个路径查找源码。
 
-1. 用 `Mod+Alt+↑` 和 `Mod+Alt+↓` 切换单元格。也可以在命令面板使用「上一个单元格」「下一个单元格」，并在快捷键设置中改键。`Mod` 在 macOS 上是 Command，在其他桌面系统上是 Ctrl。
-2. 在 Notebook 标题栏或命令面板选择「打开配套笔记」。首次使用会在 `实验.py` 旁创建 `实验.py.md`，写入可编辑的 `marimo` 属性、`marimo` 标签、Markdown 单元格中的 Wiki 链接和可唯一定位的单元格引用。用「查看 Notebook 反向链接」返回引用它的笔记。再次打开会保留已有笔记，不自动重写内容。
-3. 要在其他笔记中使用某个单元格，选中它并执行「复制单元格交互引用」，粘贴整个片段。普通 Wiki 链接供 Obsidian 索引，`marimo-native` 代码块提供定位与交互。点击单元格名称可跳回源码。打开 Notebook 时继续遵循自动连接设置。
-4. 阅读笔记不会启动内核。确认源码可信后，点击「启用交互」运行本机 Python，同一篇笔记中来自该 Notebook 的已渲染块会一起连接。关闭编辑器后笔记仍能计算。「停止交互」解除这篇笔记的订阅，最后一个使用方退出后回收内核。
+1. 先查看 `coffee.py` 的代码，再用阅读视图打开 **June sales review**。单独阅读这篇笔记不会启动 Python。
+2. 确认代码可信后，点击「启用交互」，把日营业额目标从 **2,000 元**调到 **2,300 元**。
+3. 图上的虚线升高，达标天数从 **17 天**降到 **10 天**，利润仍为 **20,117 元**。同一批模拟销量和成本，换个考核标准，就有 7 天从达标变成了未达标。
 
-复制的引用带本机标识和跨设备匹配用的源码摘要。插件会跟踪编辑器内保存的修改和在仓库中观察到的文件改名。无法匹配时，打开源码后点击「重选单元格」。编辑会解除交互连接。主要输出自动缓存为文本或支持的图片，源码变化时提示过期。快照、别名和每份 Notebook 最近 30 个检查点以明文存在 `~/.local/state/obsidian-marimo/library/`，不随仓库同步。结果可能含隐私信息，分享请使用手动导出。
+点击「停止交互」可以断开这篇笔记。最后一篇已连接的笔记或编辑器断开后，内核随之退出。还可以试试[更多控件和图表](docs/examples/marimo-showcase.py)。
 
-### Notebook 工作台
+## 把一个单元格用在自己的笔记里
 
-从编辑器标题栏或命令面板进入，可比较检查点并恢复到草稿、命名单元格、查找引用、多选移动、复制粘贴代码、查看变量依赖。选择可信 Python 后先检查依赖，下次连接时切换。静态检查可能漏掉动态导入。Shift+Tab 查看签名和文档。数据查看器通过临时单元格抽样，最多显示前 100 行。AI 页签可选取笔记摘录和变量预览，检查问题与代码后点击发送至配置的服务端，返回的 Python 可插入为草稿。
+<img align="right" width="210" src="docs/images/cell-actions.png" alt="单元格菜单中可以复制交互引用，也可以保存快照并复制嵌入链接">
 
-### 在笔记里引用运行结果
+**做实验时，保留交互。** 选中一个单元格，在「单元格设置」中选择「复制单元格交互引用」，把整个片段粘贴到笔记里。对输入控件和想展示的结果分别操作一次。同一份 Notebook 的引用共用一个「启用交互」按钮。点击来源标签可以跳回对应单元格。
 
-运行单元格，打开「单元格设置 → 保存快照并复制嵌入链接」，然后在 Markdown 笔记中粘贴。每次操作会在 `.py` 旁新建一个文件，文件名包含单元格序号和 UTC 时间。Obsidian 可直接显示 `![[文件名]]`，阅读无需插件或 Python。
+**写报告时，固定结果。** 选择「保存快照并复制嵌入链接」，再粘贴 `![[…]]`。文本和控制台输出会保存成 Markdown 代码块，支持的图表导出为 PNG，独立位图保留原格式。即使关闭 Python、禁用插件，读者也能看到这些附件。附件会随仓库同步。
 
-文本和控制台输出以纯文本代码块写入 `.md`。图表优先导出为 PNG，单独的内嵌位图保留原格式。快照不包含交互功能，不会随重新运行自动更新。结果可能包含敏感数据，并会随仓库同步，请在分享前检查。
+<br clear="right">
+
+**整理项目时，建立配套笔记。** 选择「打开配套笔记」，插件会在 `实验.py` 旁创建 `实验.py.md`。你可以编辑属性和标签，沿着 Markdown 单元格里的 Wiki 链接查阅资料，也可以通过「查看 Notebook 反向链接」找到引用这个模型的笔记。再次打开会保留已有内容。
+
+编辑 Notebook 会断开交互引用。插件会跟踪在编辑器内保存的修改和在仓库中观察到的文件改名。无法匹配时，打开源码并点击「重选单元格」。离线阅读时，若源码已变化，缓存结果旁会有提示。
+
+## 在原生编辑器里追踪计算过程
+
+![深色模式下选中计算销量和利润的 Python 单元格，右侧变量面板显示达标天数和利润。](docs/images/cell-and-variables.png)
+
+*回到每天 2,000 元的目标，右侧变量面板显示 `hits = 17`、`profit = 20117`。点击变量可定位到定义它的单元格。*
+
+| 想做什么 | 操作入口 |
+| --- | --- |
+| 运行和导航 | `Mod+Enter` 运行当前格，`Shift+Enter` 运行并前进，`Mod+Alt+↑/↓` 切换单元格。macOS 上的 `Mod` 是 Command，其他桌面系统是 Ctrl。 |
+| 看懂计算过程 | `Shift+Tab` 查看函数文档。打开「Notebook 工作台 → 依赖图」追踪变量来源，或在「数据」中通过临时单元格预览最多 100 行。 |
+| 批量修改和恢复 | 在「批量编辑」中移动、复制多格代码。在「版本」中比较检查点，先恢复为草稿，检查后再保存。 |
+| 检查 Python 环境 | 在「环境」中检查可信解释器并指定下次连接使用的环境。静态检查可能漏掉动态导入。 |
+| 选用 AI | 在「AI」中检查笔记摘录、代码和变量预览，再发送给配置的服务商。返回的 Python 可以插入为草稿。 |
 
 ## 安装
 
@@ -83,12 +91,13 @@ npm run build
 
 ### 3. 配置解释器并打开 Notebook
 
-设置中填写上述环境的 **Python 可执行文件路径**，不是 `marimo` 命令。打开[示例](docs/examples/marimo-showcase.py)，查看代码，确认可信后选择“连接并运行”。
+在插件设置中填写上述环境的 **Python 可执行文件路径**。要运行[咖啡店示例](#试试咖啡店示例)，请用这个解释器执行 `python -m pip install altair`。查看源码、确认可信后，在 Notebook 中选择「连接并运行」，或在笔记里点击「启用交互」。
 
 可在设置中关闭 Python 文件关联。其他插件占用 `.py` 时，可使用文件右键菜单或命令面板打开原生 marimo 视图。“打开文件自动连接”新安装默认关闭；此前明确开启的设置会保留。
 
 ## 隐私与执行范围
 
+- 自动快照、引用映射和每份 Notebook 最近 30 个检查点以**明文**保存在 `~/.local/state/obsidian-marimo/library/`，不随仓库同步。它们可能含有代码和敏感结果。分享手动导出的附件前请检查内容。
 - **本地运行不等于沙箱**。连接时会执行 Notebook 的 Python，拥有当前用户的文件和网络权限。虚拟环境只隔离依赖包，请仅运行可信代码。
 - 适配层使用所选 Python，在 loopback 启动带认证的服务；关闭笔记本会话时清理自身启动的进程。marimo 运行时需单独安装，不包含在插件发行文件内。
 - 恢复草稿保存在**仓库外**的 `~/.local/state/obsidian-marimo/drafts/<vault-hash>/`，包含未保存的 Notebook 代码，与已保存 `.py` 文件分开。
@@ -117,7 +126,7 @@ npm run check:release -- --artifacts
 
 使用 Python 3.12，先执行 `pip install -r requirements-dev.txt`，再执行 `python -m unittest discover -s tests -p 'test_*.py'`。部分测试会启动真实本地运行时并执行测试用代码；宿主界面验证与单元／协议测试分别记录。
 
-[贡献指南](CONTRIBUTING.md) · [安全说明](SECURITY.md) · [发行流程](docs/RELEASING.md) · [第三方许可](THIRD_PARTY_NOTICES.md)
+[文档索引](docs/README.md) · [发行版本](https://github.com/kains2866/obsidian-marimo/releases) · [贡献指南](CONTRIBUTING.md) · [安全说明](SECURITY.md) · [发行流程](docs/RELEASING.md) · [第三方许可](THIRD_PARTY_NOTICES.md)
 
 ## 许可与致谢
 

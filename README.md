@@ -1,48 +1,56 @@
 # Marimo Native
 
-[![CI](https://github.com/kains2866/obsidian-marimo/actions/workflows/ci.yml/badge.svg)](https://github.com/kains2866/obsidian-marimo/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Desktop only](https://img.shields.io/badge/Obsidian-Desktop%20only-7c3aed)
-![Runtime](https://img.shields.io/badge/marimo-0.25.2-1b806a)
+**Edit Python cells in Obsidian. Put a working slider, chart or table in the note where you explain the result.**
 
-**A native marimo notebook editor inside Obsidian, powered by your local Python environment.**
+[Install in Obsidian](https://obsidian.md/plugins?id=marimo-native) · [Setup](#installation) · [Try the coffee shop example](#try-the-coffee-shop-example) · [简体中文](README.zh-CN.md)
 
-Edit reactive Python notebooks using Obsidian's DOM, CodeMirror editors, theme colors and side panels. The main notebook view does not embed a website or webview. Files remain standard marimo `.py` notebooks.
+![Obsidian split view with a marimo notebook on the left and a Markdown sales review on the right. Both show a ¥2,300 target and 10 days on target.](docs/images/notebook-and-note.png)
 
-[简体中文](README.zh-CN.md) · [Example notebook](docs/examples/marimo-showcase.py) · [Documentation](docs/README.md) · [Releases](https://github.com/kains2866/obsidian-marimo/releases)
+*Move the slider in the sales review on the right. The notebook on the left updates too. Both panes share one local marimo kernel.*
 
-> [Marimo Native 0.1.0](docs/releases/0.1.0.md) is available through [Obsidian Community Plugins](https://obsidian.md/plugins?id=marimo-native). Native rendering supports a subset of marimo features.
+## What runs where?
 
-## What you can do
+**Obsidian draws the interface.** CodeMirror edits each cell. Obsidian renders Markdown previews, handles links and hosts the variable sidebar. The plugin builds controls and renders supported charts directly in the workspace. The notebook view uses no iframe or WebView.
 
-- **Edit natively:** create, reorder, split and delete cells; edit Markdown cells, hide code, disable cells and collapse outputs.
-- **Keep reactive execution:** connect to the real local marimo runtime; rerun edited cells and their downstream dependants. Inspect variables and cell dependencies in side panels.
-- **Read before running:** open `.py` files as static, read-only content first. New installations require an explicit connection before notebook code runs. Ordinary Python scripts stay read-only.
-- **Use interactive outputs:** sliders, text fields, dropdowns, forms, tabs, tables and other supported `mo.ui` controls write values back to the kernel. Tables support search, sorting and row selection. Dataframe output provides a structural preview, not a full data editor.
-- **Work with rich results:** Markdown previews (including formulas), images, Plotly and Vega/Altair charts, input prompts and errors. Chart engines are bundled rather than downloaded as CDN scripts.
-- **Navigate and save:** outline headings, cell dependency views, code completion, run shortcuts, standard marimo saves and recovery drafts for unsaved changes. Saving refuses to silently overwrite externally changed files.
-- **Optionally connect an AI provider:** generate or refactor cells, chat about the current notebook, and use inline completion through an OpenAI-compatible endpoint you configure.
+**marimo runs the Python.** Your local kernel tracks which cells depend on a changed value and recomputes their outputs. The notebook stays a standard marimo `.py` file. You can close its editor and keep experimenting in a connected Markdown note.
 
-`Mod+Enter` runs the current cell; `Shift+Enter` runs it and moves to the next cell. For features unavailable in the native UI, the toolbar can explicitly open the notebook in the official browser editor.
+## Try the coffee shop example
 
-### Connect a notebook to your vault
+After [setup](#installation), install `altair` in the same Python environment. Save the raw contents of [coffee.py](docs/examples/coffee.py) and [June sales review.md](docs/examples/June%20sales%20review.md) at the **root of your vault**. The example note references `coffee.py` by that exact path.
 
-1. Navigate with `Mod+Alt+↑` and `Mod+Alt+↓`, or use **Previous cell** and **Next cell** in the command palette. Rebind these in Hotkeys. `Mod` means Command on macOS and Ctrl elsewhere.
-2. Choose **Open companion note** from the notebook header or command palette. For `lab.py` this creates `lab.py.md` alongside it with an editable `marimo` property, a tag, Wiki links from Markdown cells and references to unique cells. **Show notebook backlinks** lists incoming links. Reopening preserves the note and your edits. It does not regenerate the references.
-3. To use one cell elsewhere, select it and choose **Copy interactive cell reference**. Paste the entire snippet. Obsidian indexes the Wiki link. The `marimo-native` block lets you jump to the source and attach to a running notebook. Opening the notebook honors your auto-connect preference.
-4. Reading a note never launches Python. Review the source before clicking **Enable interaction**. This runs local Python for the referenced notebook and connects its rendered blocks together. Closing the editor leaves the shared kernel available to the note. **Stop interaction** releases that note's subscriptions. The last user to disconnect releases the kernel.
+1. Review `coffee.py`. Open **June sales review** in Reading view. Reading the note alone starts no Python process.
+2. Choose **Enable interaction** if you trust the notebook. Raise the daily sales target from **¥2,000** to **¥2,300**.
+3. Watch the dashed line rise. **17 days** met the original target and **10 days** meet the new one. Profit stays at **¥20,117**. Changing a target changes how you count successes, while the simulated sales and costs stay fixed.
 
-Copied references include a local identifier and a unique source digest for portability. The plugin tracks edits saved in the editor and file renames observed in the vault. Use **Relink cell** with the source open to resolve missing matches. Editing detaches live blocks. Primary outputs are cached locally as text or supported images, with a source-change warning. Caches, aliases and up to 30 checkpoints per notebook are stored unencrypted under `~/.local/state/obsidian-marimo/library/`, outside vault sync. Results may contain private data. Use manual exports for sharing.
+Choose **Stop interaction** to disconnect the note. The kernel shuts down when the last connected note or editor disconnects. [Explore more widgets and plots](docs/examples/marimo-showcase.py).
 
-### Notebook tools
+## Bring one cell into your own notes
 
-Use the notebook header or command palette to compare checkpoints, restore a draft, name a cell, find references, select and move cells, copy or paste code, or inspect dependencies. Check a trusted Python interpreter before switching on the next connection. Import checks are static and may miss dynamic imports. Shift+Tab requests signatures and documentation. Data inspection runs a temporary cell and samples up to 100 rows. The AI tab sends a reviewed note excerpt, question and editable context to the configured provider only when you click Send. Python answers can be inserted as drafts.
+<img align="right" width="210" src="docs/images/cell-actions.png" alt="Cell settings menu with Copy interactive cell reference and Save snapshot and copy embed">
 
-### Embed a result in a note
+**For a live experiment**, select a cell and choose **Cell settings → Copy interactive cell reference**. Paste the entire snippet into a note. Repeat for the input and the outputs you want to show. One **Enable interaction** button connects the blocks from that notebook. Click the source label to jump back to the cell.
 
-Run a cell, choose **Cell settings → Save snapshot and copy embed**, then paste into a Markdown note. Each capture creates a new file beside the `.py` notebook with the cell position and UTC time in its name. Obsidian renders the `![[filename]]` embed even with the plugin disabled and Python stopped.
+**For a report**, choose **Save snapshot and copy embed** and paste the `![[…]]` link. Text and console output become fenced text in a Markdown file. Supported charts become PNGs and standalone raster images retain their format. These attachments stay readable with Python stopped and the plugin disabled. They can sync with your vault.
 
-Text and console output are saved as literal fenced text in a `.md` file. Charts take priority and export as PNG. Standalone inline raster images retain their format. Snapshots are static and do not update on rerun. Results may contain sensitive data and sync with the vault. Review them before sharing.
+<br clear="right">
+
+**For a project**, choose **Open companion note** to create `lab.py.md` next to `lab.py`. Add properties and tags, follow Wiki links from Markdown cells and use **Show notebook backlinks** to find notes that cite the model. Reopening preserves your edits.
+
+Editing a notebook disconnects live references. The plugin tracks supported edits saved in the editor and renames observed in the vault. If a cell can no longer be identified, open the source and choose **Relink cell**. Local cached results carry a warning when the source has changed.
+
+## Work in the native editor
+
+![Dark Obsidian theme with the sales calculation selected, the target at ¥2,000 and the Variables sidebar showing hits and profit.](docs/images/cell-and-variables.png)
+
+*At the original target, the Variables sidebar shows `hits = 17` and `profit = 20117`. Select a variable to jump to its defining cell.*
+
+| Task | Where to start |
+| --- | --- |
+| Run or navigate | `Mod+Enter` runs a cell. `Shift+Enter` runs it and advances. `Mod+Alt+↑/↓` moves between cells. `Mod` is Command on macOS and Ctrl elsewhere. |
+| Understand a calculation | Use `Shift+Tab` for function help. Open **Notebook tools → Graph** to follow dependencies or **Data** to inspect a sample of up to 100 rows through a temporary cell. |
+| Revise a notebook | Move or copy selected cells in **Batch**. Compare checkpoints in **History** and restore a draft before saving. |
+| Check dependencies | Use **Python** to check a trusted interpreter and select it for the next connection. Static checks can miss dynamic imports. |
+| Ask an optional AI provider | Review a note excerpt, code and variable previews in **AI** before sending. Insert a Python reply as a draft. |
 
 ## Installation
 
@@ -83,12 +91,13 @@ Copy those same three files from `dist/` into the plugin folder. Node.js **24+**
 
 ### 3. Select Python and open a notebook
 
-In Marimo Native settings, select the environment's **Python executable**, not the `marimo` command. Open the [example](docs/examples/marimo-showcase.py), inspect it, and choose **Connect and run** only if you trust its code.
+In Marimo Native settings, enter the path to the environment's **Python executable**. To try the [coffee shop example](#try-the-coffee-shop-example), run `python -m pip install altair` with that interpreter. Review the source before choosing **Connect and run** in the notebook or **Enable interaction** in the note.
 
 Python file association can be disabled in settings. If another plugin owns `.py`, use the file context menu or command palette to open the native marimo view. **Auto-connect on open** is off for new installations; a previously saved explicit opt-in is preserved.
 
 ## Privacy and execution
 
+- Automatic snapshots, reference mappings and up to 30 checkpoints per notebook are stored **unencrypted** under `~/.local/state/obsidian-marimo/library/`, outside vault sync. They can contain code and sensitive results. Review manual exports before sharing them.
 - **Local execution is not a sandbox.** Connecting runs notebook Python with your user permissions. Virtual environments isolate packages, not filesystem or network access. Only run trusted notebooks.
 - The adapter launches an authenticated service on loopback, uses your chosen Python executable, and stops the processes it owns when its notebook session closes. The runtime is separately installed and is not included in the plugin bundle.
 - Recovery drafts are stored **outside the vault** in `~/.local/state/obsidian-marimo/drafts/<vault-hash>/`. They contain notebook code and are separate from saved `.py` files.
@@ -117,7 +126,7 @@ npm run check:release -- --artifacts
 
 Use Python 3.12 with `pip install -r requirements-dev.txt`, then run `python -m unittest discover -s tests -p 'test_*.py'`. Tests include real local runtime interactions and execute test fixtures. Host verification is separate from unit/protocol testing.
 
-[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Release process](docs/RELEASING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+[Documentation](docs/README.md) · [Releases](https://github.com/kains2866/obsidian-marimo/releases) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Release process](docs/RELEASING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## License and acknowledgements
 

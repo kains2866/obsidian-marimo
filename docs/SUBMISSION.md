@@ -8,21 +8,31 @@
 | ID | marimo-native |
 | Author | Kains |
 | Repository | kains2866/obsidian-marimo |
-| Version | 0.1.0 |
+| Version | 0.1.1 |
 | Minimum app version | 1.13.0 |
 | Desktop only | true |
 | License | MIT |
-| Description | Edit and run reactive marimo notebooks with a native interface and a local Python runtime. |
+| Description | Edit marimo notebooks in native CodeMirror cells and embed live Python sliders, charts and tables in Markdown notes. Run calculations locally. |
 
-原 ID `marimo-notebook` 与社区目录中已有的归档条目冲突，现采用 `marimo-native`／Marimo Native。公开登记表未覆盖所有归档或保留条目，最终名称与 ID 是否可提交，以社区目录的实际校验为准。
+已收录在 [Obsidian 社区插件目录](https://obsidian.md/plugins?id=marimo-native)。更新版本时沿用 `marimo-native`，保留现有用户的安装路径和设置。
 
 ## English overview
 
-Marimo Native brings a native marimo notebook editing interface to Obsidian desktop. Edit cells and Markdown using Obsidian's theme, run reactive Python locally, and inspect headings, variables and cell dependencies without embedding the official website in the main notebook view.
+Move a slider in a Markdown note and watch the chart beside your explanation update. The note shares a local marimo kernel with the original Python notebook. You can close the editor and keep exploring the results in the note.
+
+Edit standard `.py` notebooks in CodeMirror, inspect variables in the Obsidian sidebar and follow backlinks to notes that use a calculation. Obsidian renders the workspace directly, without an embedded browser. Export a chart as a PNG when readers need a fixed result they can view without Python.
 
 The plugin requires a separately installed Python 3.12 environment with marimo 0.25.2. New installations open files without executing notebook code until the user connects. Supported widgets, tables, images and charts render in the native view; unsupported features can be opened explicitly in the official browser editor.
 
 AI features are optional and use a user-configured OpenAI-compatible endpoint. See the README for data transmission, plaintext API-key storage, local recovery files and execution permissions. This independent project is not affiliated with or endorsed by marimo or Obsidian.
+
+## 展示截图与英文图注
+
+1. [Notebook 与 Markdown 分屏](images/notebook-and-note.png) — Change the target in a Markdown review and see the same calculation update in the Python notebook.
+2. [深色主题与变量侧栏](images/cell-and-variables.png) — Inspect live values in the Obsidian sidebar and jump to the cell that defines them.
+3. [单元格菜单](images/cell-actions.png) — Copy a live cell reference for exploration or a snapshot for a report.
+
+截图使用[示例源码](examples/coffee.py)和[复盘笔记](examples/June%20sales%20review.md)。两份文件都放在仓库根目录。浅色分屏展示 2,300 元目标，深色侧栏展示 2,000 元目标。
 
 ## 提交前人工确认
 

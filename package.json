@@ -1,6 +1,6 @@
 {
   "name": "obsidian-marimo",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -29,7 +29,7 @@
     "vega-embed": "7.3.0",
     "vega-lite": "6.5.0"
   },
-  "description": "A native marimo notebook editor for Obsidian, powered by a local Python runtime.",
+  "description": "Edit marimo notebooks in Obsidian and embed live Python controls and results in Markdown notes.",
   "license": "MIT",
   "author": "Kains",
   "repository": {
